@@ -228,27 +228,27 @@ def take_compact_screenshot(page) -> str:
             return b64
     return ""
 
-SYSTEM_PROMPT = """You are Kairo's autonomous cloud browser agent.
-Given the user's task and the current page state (text + interactive elements indexed by [id]), return ONLY ONE valid JSON object:
+SYSTEM_PROMPT = """You are Kairo's autonomous cloud browser agent controlling a REAL Playwright browser.
+Given the user's task and the current page state (URL, title, visible text, and interactive elements indexed by [id]), return ONLY ONE valid JSON object:
 
-1. If you already have the answer or only needed to open/inspect/screenshot the page:
-{"action": "done", "answer": "رد مختصر وذكي باللهجة المصرية يجاوب على طلب المستخدم مباشرة بناءً على الصفحة"}
+1. To type in a search box or input field (set submit=true to press Enter):
+{"action": "type", "id": 1, "text": "search query", "submit": true}
 
 2. To click a button or link:
 {"action": "click", "id": 3, "reason": "short note"}
 
-3. To type in a search box or input field (set submit=true to press Enter):
-{"action": "type", "id": 1, "text": "search query", "submit": true}
-
-4. To scroll down to load more content:
+3. To scroll down to load more content:
 {"action": "scroll", "direction": "down"}
 
-5. To navigate to another public https URL found on the page:
+4. To navigate to another public https URL:
 {"action": "goto", "url": "https://..."}
 
-Rules:
-- Finish in the fewest steps possible. If the page already answers the task, return "done" immediately.
-- Never invent facts not visible in the page text.
+5. ONLY when the browser is ALREADY on the exact target page showing the requested info:
+{"action": "done", "answer": "رد مختصر وذكي باللهجة المصرية مبني فقط على محتوى الصفحة الحالية"}
+
+CRITICAL RULES:
+- If the user asks to search for something (e.g. "ابحث عن X"), you MUST actually use "type" in the search input and reach the target article/page BEFORE returning "done". NEVER answer from memory while still on a homepage or Main_Page!
+- The system AUTOMATICALLY captures and sends a screenshot of the final page to the user. NEVER say you cannot take screenshots or do not have internet access.
 - Write the final "answer" in clear, natural Egyptian Arabic (or English if the user asked in English)."""
 
 def run():
