@@ -54,6 +54,11 @@ def parse_json_loose(text: str):
 
 def ask_llm_json(system_prompt: str, user_prompt: str):
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not groq_key and not gemini_key:
+        print("LLM_ERR: Both GROQ_API_KEY and GEMINI_API_KEY are empty!")
+        return None
+
     if groq_key:
         for model in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
             try:
@@ -77,30 +82,36 @@ def ask_llm_json(system_prompt: str, user_prompt: str):
                     parsed = parse_json_loose(content)
                     if parsed:
                         return parsed
-            except Exception:
-                continue
+                    print(f"LLM_ERR: Groq/{model} invalid JSON")
+                else:
+                    print(f"LLM_ERR: Groq/{model} HTTP {r.status_code}")
+            except Exception as e:
+                print(f"LLM_ERR: Groq/{model} {type(e).__name__}")
 
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     if gemini_key:
-        try:
-            r = requests.post(
-                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-                headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
-                json={
-                    "systemInstruction": {"parts": [{"text": system_prompt}]},
-                    "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                    "generationConfig": {"temperature": 0.2, "maxOutputTokens": 900, "responseMimeType": "application/json"},
-                },
-                timeout=20,
-            )
-            if r.ok:
-                parts = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
-                txt = "".join(p.get("text", "") for p in parts if not p.get("thought"))
-                parsed = parse_json_loose(txt)
-                if parsed:
-                    return parsed
-        except Exception:
-            pass
+        for model in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+            try:
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
+                    json={
+                        "systemInstruction": {"parts": [{"text": system_prompt}]},
+                        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 900, "responseMimeType": "application/json"},
+                    },
+                    timeout=20,
+                )
+                if r.ok:
+                    parts = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    txt = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                    parsed = parse_json_loose(txt)
+                    if parsed:
+                        return parsed
+                    print(f"LLM_ERR: Gemini/{model} invalid JSON")
+                else:
+                    print(f"LLM_ERR: Gemini/{model} HTTP {r.status_code}")
+            except Exception as e:
+                print(f"LLM_ERR: Gemini/{model} {type(e).__name__}")
     return None
 
 def get_page_snapshot(page):
