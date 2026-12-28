@@ -276,7 +276,10 @@ def run():
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
             )
             page = context.new_page()
-            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            except Exception as nav_err:
+                print(f"Initial goto warning: {type(nav_err).__name__}: {str(nav_err)[:120]}")
             page.wait_for_timeout(1500)
 
             history_log = []
@@ -300,37 +303,44 @@ def run():
                 act = str(decision.get("action", "done")).lower()
                 print(f"Step {step}: {act}")
 
-                if act == "done":
-                    final_answer = str(decision.get("answer", "")).strip()
-                    break
-                elif act == "click" and decision.get("id") is not None:
-                    loc = page.locator(f"[data-kairo-id='{int(decision['id'])}']").first
-                    loc.click(timeout=8000)
-                    page.wait_for_timeout(2000)
-                    history_log.append(f"clicked [{decision['id']}]")
-                elif act == "type" and decision.get("id") is not None:
-                    loc = page.locator(f"[data-kairo-id='{int(decision['id'])}']").first
-                    loc.click(timeout=8000)
-                    loc.fill(str(decision.get("text", "")), timeout=8000)
-                    if decision.get("submit", True):
-                        loc.press("Enter")
-                    page.wait_for_timeout(2500)
-                    history_log.append(f"typed in [{decision['id']}]")
-                elif act == "scroll":
-                    dy = 700 if decision.get("direction", "down") == "down" else -700
-                    page.mouse.wheel(0, dy)
-                    page.wait_for_timeout(1200)
-                    history_log.append("scrolled")
-                elif act == "goto" and decision.get("url"):
-                    target = normalize_url(str(decision["url"]))
-                    if is_safe_url(target):
-                        page.goto(target, wait_until="domcontentloaded", timeout=25000)
-                        page.wait_for_timeout(1500)
-                        history_log.append("navigated")
+                try:
+                    if act == "done":
+                        final_answer = str(decision.get("answer", "")).strip()
+                        break
+                    elif act == "click" and decision.get("id") is not None:
+                        loc = page.locator(f"[data-kairo-id='{int(decision['id'])}']").first
+                        try:
+                            loc.click(timeout=6000)
+                        except Exception:
+                            loc.click(force=True, timeout=4000)
+                        page.wait_for_timeout(2000)
+                        history_log.append(f"clicked [{decision['id']}]")
+                    elif act == "type" and decision.get("id") is not None:
+                        loc = page.locator(f"[data-kairo-id='{int(decision['id'])}']").first
+                        loc.fill(str(decision.get("text", "")), timeout=8000)
+                        if decision.get("submit", True):
+                            loc.press("Enter", timeout=5000)
+                        page.wait_for_timeout(2500)
+                        history_log.append(f"typed in [{decision['id']}]")
+                    elif act == "scroll":
+                        dy = 700 if decision.get("direction", "down") == "down" else -700
+                        page.mouse.wheel(0, dy)
+                        page.wait_for_timeout(1200)
+                        history_log.append("scrolled")
+                    elif act == "goto" and decision.get("url"):
+                        target = normalize_url(str(decision["url"]))
+                        if is_safe_url(target):
+                            page.goto(target, wait_until="domcontentloaded", timeout=20000)
+                            page.wait_for_timeout(1500)
+                            history_log.append("navigated")
+                        else:
+                            break
                     else:
                         break
-                else:
-                    break
+                except Exception as step_err:
+                    print(f"Step {step} ({act}) failed: {type(step_err).__name__}: {str(step_err)[:140]}")
+                    history_log.append(f"{act} failed ({type(step_err).__name__})")
+                    continue
 
             snap = get_page_snapshot(page)
             if not final_answer:
@@ -349,6 +359,7 @@ def run():
     except Exception as e:
         status = "failed"
         error = f"{type(e).__name__}: {str(e)[:200]}"
+        print("FATAL:", error)
         text = f"❌ فشل تنفيذ المهمة على المتصفح: {type(e).__name__}"
 
     if callback_url and secret and user_id:
