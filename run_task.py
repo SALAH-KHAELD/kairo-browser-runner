@@ -52,6 +52,76 @@ def parse_json_loose(text: str):
                 pass
     return None
 
+_CACHED_GROQ_MODELS = None
+_CACHED_GEMINI_MODELS = None
+
+def get_groq_models(groq_key: str):
+    global _CACHED_GROQ_MODELS
+    if _CACHED_GROQ_MODELS is not None:
+        return _CACHED_GROQ_MODELS
+    try:
+        r = requests.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {groq_key}"},
+            timeout=10,
+        )
+        if not r.ok:
+            print(f"LLM_ERR: Groq /models HTTP {r.status_code} {r.text[:120]}")
+            _CACHED_GROQ_MODELS = []
+            return []
+        ids = [m.get("id", "") for m in r.json().get("data", []) if m.get("id")]
+        skip = ("whisper", "guard", "tts", "playai", "orpheus", "safeguard", "compound", "embed")
+        chat_ids = [i for i in ids if not any(s in i.lower() for s in skip)]
+        preferred = [
+            "meta-llama/llama-4-maverick-17b-128e-instruct",
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+            "qwen/qwen3-32b",
+            "llama-3.3-70b-versatile",
+            "llama-3.1-8b-instant",
+        ]
+        ordered = [p for p in preferred if p in chat_ids]
+        ordered += [i for i in chat_ids if i not in ordered]
+        _CACHED_GROQ_MODELS = ordered[:4]
+        print("Groq models:", _CACHED_GROQ_MODELS)
+        return _CACHED_GROQ_MODELS
+    except Exception as e:
+        print(f"LLM_ERR: Groq /models {type(e).__name__}")
+        _CACHED_GROQ_MODELS = []
+        return []
+
+def get_gemini_models(gemini_key: str):
+    global _CACHED_GEMINI_MODELS
+    if _CACHED_GEMINI_MODELS is not None:
+        return _CACHED_GEMINI_MODELS
+    try:
+        r = requests.get(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers={"x-goog-api-key": gemini_key},
+            timeout=10,
+        )
+        if not r.ok:
+            print(f"LLM_ERR: Gemini /models HTTP {r.status_code} {r.text[:120]}")
+            _CACHED_GEMINI_MODELS = []
+            return []
+        skip = ("embedding", "aqa", "imagen", "veo", "tts", "audio", "robotics", "computer-use", "image", "live")
+        usable = []
+        for m in r.json().get("models", []):
+            name = (m.get("name") or "").replace("models/", "")
+            methods = m.get("supportedGenerationMethods") or []
+            if "generateContent" in methods and name and not any(s in name.lower() for s in skip):
+                usable.append(name)
+        flash = sorted([n for n in usable if "flash" in n.lower()], reverse=True)
+        other = [n for n in usable if n not in flash]
+        _CACHED_GEMINI_MODELS = (flash + other)[:4]
+        print("Gemini models:", _CACHED_GEMINI_MODELS)
+        return _CACHED_GEMINI_MODELS
+    except Exception as e:
+        print(f"LLM_ERR: Gemini /models {type(e).__name__}")
+        _CACHED_GEMINI_MODELS = []
+        return []
+
 def ask_llm_json(system_prompt: str, user_prompt: str):
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -60,23 +130,32 @@ def ask_llm_json(system_prompt: str, user_prompt: str):
         return None
 
     if groq_key:
-        for model in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+        for model in get_groq_models(groq_key):
             try:
+                payload = {
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "temperature": 0.2,
+                    "max_tokens": 900,
+                    "response_format": {"type": "json_object"},
+                }
                 r = requests.post(
                     "https://api.groq.com/openai/v1/chat/completions",
                     headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
-                    json={
-                        "model": model,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                        "temperature": 0.2,
-                        "max_tokens": 900,
-                        "response_format": {"type": "json_object"},
-                    },
+                    json=payload,
                     timeout=20,
                 )
+                if r.status_code == 400:
+                    payload.pop("response_format", None)
+                    r = requests.post(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
+                        json=payload,
+                        timeout=20,
+                    )
                 if r.ok:
                     content = r.json()["choices"][0]["message"]["content"]
                     parsed = parse_json_loose(content)
@@ -84,12 +163,12 @@ def ask_llm_json(system_prompt: str, user_prompt: str):
                         return parsed
                     print(f"LLM_ERR: Groq/{model} invalid JSON")
                 else:
-                    print(f"LLM_ERR: Groq/{model} HTTP {r.status_code}")
+                    print(f"LLM_ERR: Groq/{model} HTTP {r.status_code} {r.text[:120]}")
             except Exception as e:
                 print(f"LLM_ERR: Groq/{model} {type(e).__name__}")
 
     if gemini_key:
-        for model in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        for model in get_gemini_models(gemini_key):
             try:
                 r = requests.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
@@ -109,7 +188,7 @@ def ask_llm_json(system_prompt: str, user_prompt: str):
                         return parsed
                     print(f"LLM_ERR: Gemini/{model} invalid JSON")
                 else:
-                    print(f"LLM_ERR: Gemini/{model} HTTP {r.status_code}")
+                    print(f"LLM_ERR: Gemini/{model} HTTP {r.status_code} {r.text[:120]}")
             except Exception as e:
                 print(f"LLM_ERR: Gemini/{model} {type(e).__name__}")
     return None
