@@ -1,0 +1,55 @@
+name: Kairo Browser Agent
+
+on:
+  repository_dispatch:
+    types: [run-browser-task]
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Target URL'
+        required: true
+        default: 'https://example.com'
+      prompt:
+        description: 'Task instructions'
+        required: true
+        default: 'لخّص الصفحة دي'
+      chat_id:
+        description: 'User Chat ID'
+        required: false
+        default: 'test'
+      platform:
+        description: 'Platform (telegram/whatsapp/ig)'
+        required: false
+        default: 'telegram'
+
+jobs:
+  run-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies & Chromium
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+
+      - name: Execute Browser Task
+        env:
+          TASK_URL: ${{ github.event.client_payload.url || github.event.inputs.url }}
+          TASK_PROMPT: ${{ github.event.client_payload.prompt || github.event.inputs.prompt }}
+          CHAT_ID: ${{ github.event.client_payload.chat_id || github.event.inputs.chat_id }}
+          PLATFORM: ${{ github.event.client_payload.platform || github.event.inputs.platform }}
+          CALLBACK_URL: ${{ secrets.CALLBACK_URL }}
+          BROWSER_AGENT_SECRET: ${{ secrets.BROWSER_AGENT_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: python run_task.py
