@@ -40,4 +40,6 @@ jobs:
           TASK_PROMPT: ${{ github.event.client_payload.task || github.event.inputs.task }}
           CALLBACK_URL: ${{ github.event.client_payload.callback_url || '' }}
           BROWSER_AGENT_SECRET: ${{ secrets.BROWSER_AGENT_SECRET }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python run_task.py
