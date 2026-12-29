@@ -14,13 +14,18 @@ on:
         required: true
         default: 'لخّص الصفحة'
 
+permissions:
+  contents: read
+
 jobs:
   run-browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -29,16 +34,13 @@ jobs:
       - name: Install Playwright
         run: |
           pip install -r requirements.txt
-          playwright install chromium
+          python -m playwright install --with-deps chromium
 
+      # Task data (site, task, user_id) is read by run_task.py from GITHUB_EVENT_PATH.
+      # Do not map it into env: env values are printed in the public run log.
       - name: Run Browser Task
         env:
-          JOB_ID: ${{ github.event.client_payload.job_id || 'manual-test' }}
-          USER_ID: ${{ github.event.client_payload.user_id || '' }}
-          PLATFORM: ${{ github.event.client_payload.platform || 'telegram' }}
-          TASK_SITE: ${{ github.event.client_payload.site || github.event.inputs.site }}
-          TASK_PROMPT: ${{ github.event.client_payload.task || github.event.inputs.task }}
-          CALLBACK_URL: ${{ github.event.client_payload.callback_url || '' }}
+          PYTHONUNBUFFERED: '1'
           BROWSER_AGENT_SECRET: ${{ secrets.BROWSER_AGENT_SECRET }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
