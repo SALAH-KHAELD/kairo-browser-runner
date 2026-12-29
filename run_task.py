@@ -10,10 +10,14 @@ import requests
 from playwright.sync_api import sync_playwright
 
 MAX_STEPS = 4
+_CACHED_GROQ_MODELS = None
+_CACHED_GEMINI_MODELS = None
+
 
 def sign_callback(secret: str, job_id: str, user_id: str, ts: int) -> str:
     msg = f"callback:{job_id}.{user_id}.{ts}".encode("utf-8")
     return hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
 
 def normalize_url(site: str) -> str:
     s = (site or "").strip()
@@ -22,6 +26,7 @@ def normalize_url(site: str) -> str:
     if not s.startswith(("http://", "https://")):
         return "https://" + s
     return s
+
 
 def is_safe_url(raw_url: str) -> bool:
     try:
@@ -36,6 +41,7 @@ def is_safe_url(raw_url: str) -> bool:
         return True
     except Exception:
         return False
+
 
 def parse_json_loose(text: str):
     s = (text or "").strip()
@@ -52,8 +58,6 @@ def parse_json_loose(text: str):
                 pass
     return None
 
-_CACHED_GROQ_MODELS = None
-_CACHED_GEMINI_MODELS = None
 
 def get_groq_models(groq_key: str):
     global _CACHED_GROQ_MODELS
@@ -91,6 +95,7 @@ def get_groq_models(groq_key: str):
         _CACHED_GROQ_MODELS = []
         return []
 
+
 def get_gemini_models(gemini_key: str):
     global _CACHED_GEMINI_MODELS
     if _CACHED_GEMINI_MODELS is not None:
@@ -121,6 +126,7 @@ def get_gemini_models(gemini_key: str):
         print(f"LLM_ERR: Gemini /models {type(e).__name__}")
         _CACHED_GEMINI_MODELS = []
         return []
+
 
 def ask_llm_json(system_prompt: str, user_prompt: str):
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
@@ -176,7 +182,11 @@ def ask_llm_json(system_prompt: str, user_prompt: str):
                     json={
                         "systemInstruction": {"parts": [{"text": system_prompt}]},
                         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 900, "responseMimeType": "application/json"},
+                        "generationConfig": {
+                            "temperature": 0.2,
+                            "maxOutputTokens": 900,
+                            "responseMimeType": "application/json",
+                        },
                     },
                     timeout=20,
                 )
@@ -193,8 +203,9 @@ def ask_llm_json(system_prompt: str, user_prompt: str):
                 print(f"LLM_ERR: Gemini/{model} {type(e).__name__}")
     return None
 
+
 def get_page_snapshot(page):
-    data = page.evaluate(r"""() => {
+    return page.evaluate(r"""() => {
       document.querySelectorAll('[data-kairo-id]').forEach(el => el.removeAttribute('data-kairo-id'));
       const els = [];
       let idx = 0;
@@ -229,7 +240,7 @@ def get_page_snapshot(page):
       const text = (document.body ? document.body.innerText : '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 3500);
       return { title: document.title || '', url: location.href, text, elements: els };
     }""")
-    return data
+
 
 def take_compact_screenshot(page) -> str:
     for q in (70, 50, 35):
@@ -239,11 +250,12 @@ def take_compact_screenshot(page) -> str:
             return b64
     return ""
 
+
 SYSTEM_PROMPT = """You are Kairo's autonomous cloud browser agent controlling a REAL Playwright browser.
 Given the user's task and the current page state (URL, title, visible text, and interactive elements indexed by [id]), return ONLY ONE valid JSON object:
 
 1. To type in a search box or input field (set submit=true to press Enter):
-{"action": "type", "id": 1, "text": "search query", "submit": true}
+{"action": "type", "id": 0, "text": "search query", "submit": true}
 
 2. To click a button or link:
 {"action": "click", "id": 3, "reason": "short note"}
@@ -258,9 +270,10 @@ Given the user's task and the current page state (URL, title, visible text, and 
 {"action": "done", "answer": "رد مختصر وذكي باللهجة المصرية مبني فقط على محتوى الصفحة الحالية"}
 
 CRITICAL RULES:
-- If the user asks to search for something (e.g. "ابحث عن X"), you MUST actually use "type" in the search input and reach the target article/page BEFORE returning "done". NEVER answer from memory while still on a homepage or Main_Page!
+- If the user asks to search for something (e.g. "ابحث عن X" or "Search for X"), you MUST actually use "type" in the search input and reach the target article/page BEFORE returning "done". NEVER answer from memory while still on a homepage or Main_Page!
 - The system AUTOMATICALLY captures and sends a screenshot of the final page to the user. NEVER say you cannot take screenshots or do not have internet access.
 - Write the final "answer" in clear, natural Egyptian Arabic (or English if the user asked in English)."""
+
 
 def run():
     job_id = os.getenv("JOB_ID", "manual-test")
@@ -298,6 +311,7 @@ def run():
 
             for step in range(1, MAX_STEPS + 1):
                 snap = get_page_snapshot(page)
+                print(f"Step {step} url:", snap["url"])
                 print(f"Step {step} top els:", snap["elements"][:4])
                 user_msg = (
                     f"User Task: {task_prompt}\n"
@@ -313,7 +327,7 @@ def run():
                     break
 
                 act = str(decision.get("action", "done")).lower()
-                print(f"Step {step}: {act}")
+                print(f"Step {step} action:", act)
 
                 try:
                     if act == "done":
@@ -368,7 +382,7 @@ def run():
 
             snap = get_page_snapshot(page)
             if not final_answer:
-               summary_dec = ask_llm_json(
+                summary_dec = ask_llm_json(
                     "You are summarizing the currently open webpage for the user in concise Egyptian Arabic. "
                     "A screenshot is already sent automatically by the system—NEVER apologize about screenshots or internet access. "
                     "Return JSON: {\"answer\": \"...\"}",
@@ -407,6 +421,7 @@ def run():
         print("Callback HTTP:", res.status_code)
     else:
         print("Finished (no callback):", status)
+
 
 if __name__ == "__main__":
     run()
