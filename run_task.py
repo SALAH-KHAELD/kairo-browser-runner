@@ -194,28 +194,39 @@ def ask_llm_json(system_prompt: str, user_prompt: str):
     return None
 
 def get_page_snapshot(page):
-    data = page.evaluate("""() => {
+    data = page.evaluate(r"""() => {
       document.querySelectorAll('[data-kairo-id]').forEach(el => el.removeAttribute('data-kairo-id'));
       const els = [];
       let idx = 0;
-      const nodes = document.querySelectorAll('a[href], button, input, textarea, [role="button"], select');
-      for (const el of nodes) {
-        if (idx >= 45) break;
-        const rect = el.getBoundingClientRect();
-        if (rect.width < 5 || rect.height < 5) continue;
-        const style = window.getComputedStyle(el);
-        if (style.visibility === 'hidden' || style.display === 'none') continue;
-        el.setAttribute('data-kairo-id', String(idx));
-        const tag = el.tagName.toLowerCase();
-        const type = el.getAttribute('type') || '';
-        const label = (el.innerText || el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.getAttribute('name') || el.value || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
-        const href = tag === 'a' ? (el.getAttribute('href') || '').slice(0, 80) : '';
-        if (label || tag === 'input' || tag === 'textarea') {
-          els.push(`[${idx}] <${tag}${type ? ':' + type : ''}> ${label}${href ? ' -> ' + href : ''}`);
-          idx++;
+      const seen = new Set();
+      const groups = [
+        'input[type="search"], input[name*="search" i], input[aria-label*="search" i], input[type="text"], input:not([type]), textarea',
+        'button, [role="button"], input[type="submit"]',
+        'a[href], select'
+      ];
+      for (const sel of groups) {
+        for (const el of document.querySelectorAll(sel)) {
+          if (idx >= 60) break;
+          if (seen.has(el)) continue;
+          const tag = el.tagName.toLowerCase();
+          const type = (el.getAttribute('type') || '').toLowerCase();
+          if (tag === 'input' && ['hidden', 'checkbox', 'radio'].includes(type)) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 8 || rect.height < 8) continue;
+          const style = window.getComputedStyle(el);
+          if (style.visibility === 'hidden' || style.display === 'none' || parseFloat(style.opacity) === 0) continue;
+          seen.add(el);
+          el.setAttribute('data-kairo-id', String(idx));
+          const label = (el.innerText || el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('name') || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+          const href = tag === 'a' ? (el.getAttribute('href') || '').slice(0, 80) : '';
+          if (label || tag === 'input' || tag === 'textarea') {
+            els.push(`[${idx}] <${tag}${type ? ':' + type : ''}> ${label}${href ? ' -> ' + href : ''}`);
+            idx++;
+          }
         }
+        if (idx >= 60) break;
       }
-      const text = (document.body ? document.body.innerText : '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 3500);
+      const text = (document.body ? document.body.innerText : '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 3500);
       return { title: document.title || '', url: location.href, text, elements: els };
     }""")
     return data
@@ -287,6 +298,7 @@ def run():
 
             for step in range(1, MAX_STEPS + 1):
                 snap = get_page_snapshot(page)
+                print(f"Step {step} top els:", snap["elements"][:4])
                 user_msg = (
                     f"User Task: {task_prompt}\n"
                     f"Step: {step}/{MAX_STEPS}\n"
@@ -317,10 +329,22 @@ def run():
                         history_log.append(f"clicked [{decision['id']}]")
                     elif act == "type" and decision.get("id") is not None:
                         loc = page.locator(f"[data-kairo-id='{int(decision['id'])}']").first
+                        loc.scroll_into_view_if_needed(timeout=5000)
+                        loc.click(force=True, timeout=5000)
                         loc.fill(str(decision.get("text", "")), timeout=8000)
                         if decision.get("submit", True):
+                            before_url = page.url
+                            page.wait_for_timeout(500)
                             loc.press("Enter", timeout=5000)
-                        page.wait_for_timeout(2500)
+                            page.wait_for_timeout(2500)
+                            if page.url == before_url:
+                                try:
+                                    page.keyboard.press("Enter")
+                                    page.wait_for_timeout(2000)
+                                except Exception:
+                                    pass
+                        else:
+                            page.wait_for_timeout(1500)
                         history_log.append(f"typed in [{decision['id']}]")
                     elif act == "scroll":
                         dy = 700 if decision.get("direction", "down") == "down" else -700
@@ -344,8 +368,10 @@ def run():
 
             snap = get_page_snapshot(page)
             if not final_answer:
-                summary_dec = ask_llm_json(
-                    "Summarize the webpage to answer the user's task in concise Egyptian Arabic. Return JSON: {\"answer\": \"...\"}",
+               summary_dec = ask_llm_json(
+                    "You are summarizing the currently open webpage for the user in concise Egyptian Arabic. "
+                    "A screenshot is already sent automatically by the system—NEVER apologize about screenshots or internet access. "
+                    "Return JSON: {\"answer\": \"...\"}",
                     f"Task: {task_prompt}\nTitle: {snap['title']}\nURL: {snap['url']}\nText:\n{snap['text']}",
                 )
                 if summary_dec and summary_dec.get("answer"):
